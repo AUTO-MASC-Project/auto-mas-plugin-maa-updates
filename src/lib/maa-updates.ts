@@ -1,7 +1,9 @@
+import { rm } from 'node:fs/promises'
+import type { PluginFiles } from '@auto-mas/plugin-sdk/server/files'
 import type { Context } from 'cordis'
 import { runProcess, type Adapter, type Script } from '@auto-mas/plugin-sdk/server/execution'
 import type { Feature } from '@auto-mas/plugin-sdk/server/features'
-import { maaInstallation } from '../shared/game-plugins/maa.ts'
+import { cliDirectories, maaInstallation } from '../shared/game-plugins/maa.ts'
 import type { RunOptions } from '@auto-mas/plugin-sdk/server/run-lifecycle'
 import { Schema } from '@auto-mas/plugin-sdk/server/schema'
 import type { Input } from '@auto-mas/plugin-sdk/server/ui'
@@ -16,7 +18,7 @@ const Config = Schema.object({
   timeoutSeconds: Schema.natural().min(1).max(1800).default(300).description('每次 MAA 更新的超时秒数。'),
 })
 
-export function createMaaUpdateFeature(execute: Adapter = runProcess): Feature {
+export function createMaaUpdateFeature(maa: PluginFiles, files: PluginFiles, execute: Adapter = runProcess): Feature {
   return {
     id: 'maa-updates', name: 'MAA 更新', description: '在明日方舟托管前后运行官方 MaaCore 和资源更新。',
     component: { Config, apply(ctx: Context, config: ReturnType<typeof Config>) {
@@ -38,7 +40,12 @@ export function createMaaUpdateFeature(execute: Adapter = runProcess): Feature {
           signal.throwIfAborted()
           const { command, env } = maaInstallation(script.adapterConfig as Input ?? {})
           // Official update targets the installation. Device profiles only apply to task runs.
-          await execute({ ...script, command, env, args: ['update', '--batch'] }, { signal, log })
+          const directories = await cliDirectories(maa, env?.MAA_DATA_DIR)
+          const work = await files.work()
+          try {
+            const environment = { ...env, ...directories, TMP: work, TEMP: work, TMPDIR: work }
+            await execute({ ...script, command, env: environment, args: ['update', '--batch'] }, { signal, log })
+          } finally { await rm(work, { recursive: true, force: true }) }
           signal.throwIfAborted()
           log('更新检查完成')
           options.report?.('script-update', 'completed', `${timing}更新检查完成`)
