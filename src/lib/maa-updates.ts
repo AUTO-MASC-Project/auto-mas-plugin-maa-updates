@@ -27,10 +27,17 @@ export function createMaaUpdateFeature(maa: PluginFiles, files: PluginFiles, exe
       const plugin = new AbortController()
       ctx.effect(() => () => plugin.abort(new Error('MAA 更新插件已停用')))
       ctx.on('mas/script-resource-keys', (script: Readonly<Script>, keys: Set<string>) => {
-        if (script.adapter === 'maa') keys.add('maa:shared-runtime')
+        if (script.adapter === 'maa' && !native(script)) keys.add('maa:shared-runtime')
       })
 
+      // The native Windows GUI manages its own updates. maa-cli would update an unrelated installation.
+      const native = (script: Readonly<Script>) => (script.adapterConfig as Input | undefined)?.mode === 'native'
+
       async function update(script: Readonly<Script>, options: RunOptions, timing: '运行前' | '运行后') {
+        if (native(script)) {
+          options.report?.('script-update', 'skipped', 'MAA 原生模式由 MAA 自行更新，已跳过')
+          return
+        }
         const timeout = AbortSignal.timeout(config.timeoutSeconds * 1000)
         const signal = AbortSignal.any([options.signal, plugin.signal, timeout])
         const log = (line: string) => options.log(`[MAA 更新] ${line}`)
